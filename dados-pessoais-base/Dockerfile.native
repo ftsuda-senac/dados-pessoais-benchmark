@@ -1,0 +1,27 @@
+# ── Build stage ──────────────────────────────────────────────────────────────
+# Variante muslib inclui musl-libc, necessário para linking estático.
+FROM ghcr.io/graalvm/native-image-community:25-muslib AS builder
+WORKDIR /app
+
+COPY mvnw .
+COPY .mvn/ .mvn/
+RUN sed -i 's/\r$//' mvnw && chmod +x mvnw
+
+COPY pom.xml ./
+RUN ./mvnw --no-transfer-progress dependency:go-offline -Pnative
+
+COPY src/ src/
+# --static --libc=musl produz binário sem dependências dinâmicas.
+RUN NATIVE_IMAGE_OPTIONS='--static --libc=musl' \
+    ./mvnw --no-transfer-progress -DskipTests -Pnative native:compile
+
+# ── Runtime stage ─────────────────────────────────────────────────────────────
+# distroless/static é projetado para binários estáticos: inclui /etc, /tmp e
+# dados de timezone, mas não carrega nenhuma lib compartilhada.
+FROM gcr.io/distroless/static-debian12 AS runtime
+
+COPY --from=builder /app/target/dados-pessoais /app/dados-pessoais
+
+EXPOSE 8080
+
+ENTRYPOINT ["/app/dados-pessoais"]

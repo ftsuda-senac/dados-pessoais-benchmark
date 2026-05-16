@@ -1,0 +1,23 @@
+# Binário compilado (make build)
+/bin/
+
+# Arquivos de teste e cobertura
+*.test
+*.out
+coverage.html
+
+# Variáveis de ambiente com credenciais
+.env
+
+# Vendor (caso seja usado no futuro)
+/vendor/
+
+# Arquivos de sistema operacional
+.DS_Store
+Thumbs.db
+
+# IDEs
+.idea/
+.vscode/
+*.swp
+*.swo

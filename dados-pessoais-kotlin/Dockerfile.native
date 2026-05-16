@@ -1,0 +1,27 @@
+# ── Build stage ──────────────────────────────────────────────────────────────
+# Variante muslib inclui musl-libc, necessário para linking estático.
+FROM ghcr.io/graalvm/native-image-community:25-muslib AS builder
+WORKDIR /app
+
+COPY gradlew .
+COPY gradle/ gradle/
+RUN sed -i 's/\r$//' gradlew && chmod +x gradlew
+
+COPY build.gradle.kts settings.gradle.kts ./
+RUN ./gradlew --no-daemon dependencies
+
+COPY src/ src/
+# --static --libc=musl produz binário sem dependências dinâmicas.
+RUN NATIVE_IMAGE_OPTIONS='--static --libc=musl' \
+    ./gradlew --no-daemon -x test nativeCompile
+
+# ── Runtime stage ─────────────────────────────────────────────────────────────
+# distroless/static é projetado para binários estáticos: inclui /etc, /tmp e
+# dados de timezone, mas não carrega nenhuma lib compartilhada.
+FROM gcr.io/distroless/static-debian12 AS runtime
+
+COPY --from=builder /app/build/native/nativeCompile/dados-pessoais /app/dados-pessoais
+
+EXPOSE 8080
+
+ENTRYPOINT ["/app/dados-pessoais"]
