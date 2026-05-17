@@ -32,28 +32,45 @@ func NewPessoaService(pessoaRepo repository.PessoaRepository, conhecimentoRepo r
 }
 
 func (s *pessoaService) Criar(ctx context.Context, req dto.PessoaRequestDTO) (*dto.PessoaResponseDTO, error) {
-	existe, err := s.pessoaRepo.ExistsByUsername(ctx, req.Username)
-	if err != nil {
-		return nil, err
-	}
-	if existe {
-		return nil, &apperror.ConflictError{Message: fmt.Sprintf("username '%s' já está em uso", req.Username)}
-	}
-
-	existeEmail, err := s.pessoaRepo.ExistsByEmail(ctx, req.Email)
-	if err != nil {
-		return nil, err
-	}
-	if existeEmail {
-		return nil, &apperror.ConflictError{Message: fmt.Sprintf("email '%s' já está em uso", req.Email)}
-	}
-
 	dataNasc, err := parseDate(req.DataNascimento)
 	if err != nil {
 		return nil, &apperror.BusinessError{Message: "dataNascimento inválida, use o formato YYYY-MM-DD"}
 	}
 	if dataNasc.After(time.Now()) {
 		return nil, &apperror.BusinessError{Message: "dataNascimento não pode ser uma data futura"}
+	}
+
+	// Verificações de unicidade executadas em paralelo — dois round-trips independentes.
+	type boolResult struct {
+		val bool
+		err error
+	}
+	usernameCh := make(chan boolResult, 1)
+	emailCh := make(chan boolResult, 1)
+
+	go func() {
+		v, e := s.pessoaRepo.ExistsByUsername(ctx, req.Username)
+		usernameCh <- boolResult{v, e}
+	}()
+	go func() {
+		v, e := s.pessoaRepo.ExistsByEmail(ctx, req.Email)
+		emailCh <- boolResult{v, e}
+	}()
+
+	uRes := <-usernameCh
+	if uRes.err != nil {
+		return nil, uRes.err
+	}
+	if uRes.val {
+		return nil, &apperror.ConflictError{Message: fmt.Sprintf("username '%s' já está em uso", req.Username)}
+	}
+
+	eRes := <-emailCh
+	if eRes.err != nil {
+		return nil, eRes.err
+	}
+	if eRes.val {
+		return nil, &apperror.ConflictError{Message: fmt.Sprintf("email '%s' já está em uso", req.Email)}
 	}
 
 	conhecimentos, err := s.conhecimentoRepo.FindByIDs(ctx, req.ConhecimentoIds)
@@ -112,14 +129,6 @@ func (s *pessoaService) Atualizar(ctx context.Context, id uint, req dto.PessoaUp
 		return nil, err
 	}
 
-	existeEmail, err := s.pessoaRepo.ExistsByEmailExcludingID(ctx, req.Email, id)
-	if err != nil {
-		return nil, err
-	}
-	if existeEmail {
-		return nil, &apperror.ConflictError{Message: fmt.Sprintf("email '%s' já está em uso", req.Email)}
-	}
-
 	dataNasc, err := parseDate(req.DataNascimento)
 	if err != nil {
 		return nil, &apperror.BusinessError{Message: "dataNascimento inválida, use o formato YYYY-MM-DD"}
@@ -128,11 +137,41 @@ func (s *pessoaService) Atualizar(ctx context.Context, id uint, req dto.PessoaUp
 		return nil, &apperror.BusinessError{Message: "dataNascimento não pode ser uma data futura"}
 	}
 
-	conhecimentos, err := s.conhecimentoRepo.FindByIDs(ctx, req.ConhecimentoIds)
-	if err != nil {
-		return nil, err
+	// Verificação de email e lookup de conhecimentos executados em paralelo —
+	// são operações independentes que não dependem uma da outra.
+	type emailResult struct {
+		exists bool
+		err    error
 	}
-	if len(conhecimentos) != len(req.ConhecimentoIds) {
+	type conhecimentosResult struct {
+		list []domain.Conhecimento
+		err  error
+	}
+	emailCh := make(chan emailResult, 1)
+	conhecimentosCh := make(chan conhecimentosResult, 1)
+
+	go func() {
+		v, e := s.pessoaRepo.ExistsByEmailExcludingID(ctx, req.Email, id)
+		emailCh <- emailResult{v, e}
+	}()
+	go func() {
+		list, e := s.conhecimentoRepo.FindByIDs(ctx, req.ConhecimentoIds)
+		conhecimentosCh <- conhecimentosResult{list, e}
+	}()
+
+	eRes := <-emailCh
+	if eRes.err != nil {
+		return nil, eRes.err
+	}
+	if eRes.exists {
+		return nil, &apperror.ConflictError{Message: fmt.Sprintf("email '%s' já está em uso", req.Email)}
+	}
+
+	cRes := <-conhecimentosCh
+	if cRes.err != nil {
+		return nil, cRes.err
+	}
+	if len(cRes.list) != len(req.ConhecimentoIds) {
 		return nil, &apperror.BusinessError{Message: "um ou mais conhecimentoIds não foram encontrados"}
 	}
 
@@ -141,21 +180,22 @@ func (s *pessoaService) Atualizar(ctx context.Context, id uint, req dto.PessoaUp
 	p.Email = req.Email
 	p.Telefone = req.Telefone
 
-	if err := s.pessoaRepo.Update(ctx, p, conhecimentos); err != nil {
+	if err := s.pessoaRepo.Update(ctx, p, cRes.list); err != nil {
 		return nil, err
 	}
 
-	p.Conhecimentos = conhecimentos
+	p.Conhecimentos = cRes.list
 	return toResponseDTO(p), nil
 }
 
 func (s *pessoaService) Deletar(ctx context.Context, id uint) error {
-	_, err := s.pessoaRepo.FindByID(ctx, id)
+	// ExistsByID (SELECT COUNT) é mais leve que FindByID (JOIN com conhecimentos).
+	exists, err := s.pessoaRepo.ExistsByID(ctx, id)
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return &apperror.NotFoundError{Message: fmt.Sprintf("pessoa com id %d não encontrada", id)}
-		}
 		return err
+	}
+	if !exists {
+		return &apperror.NotFoundError{Message: fmt.Sprintf("pessoa com id %d não encontrada", id)}
 	}
 	return s.pessoaRepo.Delete(ctx, id)
 }

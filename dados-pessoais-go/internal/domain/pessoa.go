@@ -10,5 +10,5 @@ type Pessoa struct {
 	Email          string         `gorm:"uniqueIndex;not null"`
 	Telefone       *string
 	Senha          string         `gorm:"not null"`
-	Conhecimentos  []Conhecimento `gorm:"many2many:pessoa_conhecimento;"`
+	Conhecimentos  []Conhecimento `gorm:"many2many:pessoa_conhecimento;constraint:OnDelete:CASCADE"`
 }

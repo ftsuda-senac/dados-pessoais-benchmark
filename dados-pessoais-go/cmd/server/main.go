@@ -29,7 +29,7 @@ func main() {
 	cfg := config.Load()
 	gin.SetMode(cfg.GinMode)
 
-	db, err := database.Connect(cfg.DatabaseURL)
+	db, err := database.Connect(cfg.DatabaseURL, cfg.GinMode != "release")
 	if err != nil {
 		log.Fatalf("falha ao conectar ao banco: %v", err)
 	}

@@ -19,10 +19,11 @@ Todas as stacks utilizam a mesma infraestrutura:
 | `results-base-native` | dados-pessoais-base | Java | Spring MVC (Tomcat) | JPA/Hibernate + HikariCP | GraalVM native |
 | `results-base-jvm` | dados-pessoais-base | Java | Spring MVC (Tomcat) | JPA/Hibernate + HikariCP | JVM (Hotspot) |
 | `results-java-native-jpa` | dados-pessoais-java | Java | WebFlux (Netty) | JPA/Hibernate + HikariCP | GraalVM native |
-| `results-go` | dados-pessoais-go | Go | Gin | GORM + pgx | native (Go) |
 | `results.jtl` ¹ | dados-pessoais-java | Java | WebFlux (Netty) | R2DBC + r2dbc-postgresql | GraalVM native |
+| `results-go-v2.jtl` ² | dados-pessoais-go | Go | Gin | GORM + pgx | native (Go) |
 
 ¹ Gerado após refatoração do serviço R2DBC. Substitui `results-java-native-r2dbc.jtl` para esta stack.
+² Gerado após refatoração do repositório e serviço Go. Substitui `results-go.jtl` para esta stack.
 
 > **Nota sobre taxa de erro:** Os ~8% de `success=false` reportados pelo JMeter são artefato de parsing CSV — as linhas de controle "POST → DELETE" do JMeter contêm vírgula dentro de um campo entre aspas, corrompendo parsers que não tratam RFC 4180. Todos os requests HTTP individuais retornaram 200/201/204. Taxa de erro real: **0%**.
 
@@ -32,31 +33,31 @@ Todas as stacks utilizam a mesma infraestrutura:
 |---|---|---|---|---|---|---|---|---|
 | Java Base JVM | 30.036 | **167,3** | 44 ms | 16 ms | 121 ms | 167 ms | 284 ms | 1056 ms |
 | Java Base Native | 29.915 | **166,4** | 45 ms | 13 ms | 125 ms | 185 ms | 354 ms | 991 ms |
+| Go v2 | 29.684 | **165,5** | **4 ms** | 4 ms | 8 ms | 10 ms | 15 ms | 130 ms |
 | Java WebFlux + R2DBC Native | 29.165 | **162,6** | 64 ms | 28 ms | 161 ms | 255 ms | 529 ms | 1071 ms |
 | Java WebFlux + JPA Native | 27.646 | 153,7 | 93 ms | 32 ms | 247 ms | 363 ms | 685 ms | 2020 ms |
-| Go | 25.275 | 140,4 | 161 ms | 65 ms | 430 ms | 598 ms | 1114 ms | 4143 ms |
 
 ### Por endpoint — P90 (ms)
 
-| Endpoint | Base JVM | Base Native | WebFlux R2DBC | WebFlux JPA | Go |
+| Endpoint | Base JVM | Base Native | WebFlux R2DBC | WebFlux JPA | Go v2 |
 |---|---|---|---|---|---|
-| GET /conhecimentos | 38 | 39 | **85** | 132 | 184 |
-| GET /pessoas/{id} | 39 | 37 | **76** | 139 | 298 |
-| PUT /pessoas/{id} | 64 | 66 | **195** | 164 | 545 |
-| GET /pessoas | 211 | 230 | **173** | 421 | 354 |
-| POST /pessoas | 74 | 66 | **198** | 182 | 427 |
-| DELETE /pessoas | 61 | 48 | **140** | 150 | 425 |
+| GET /conhecimentos | 38 | 39 | 85 | 132 | **3** |
+| GET /pessoas/{id} | 39 | 37 | 76 | 139 | **3** |
+| PUT /pessoas/{id} | 64 | 66 | 195 | 164 | **9** |
+| GET /pessoas | 211 | 230 | **173** | 421 | 9 |
+| POST /pessoas | 74 | 66 | 198 | 182 | **9** |
+| DELETE /pessoas | 61 | 48 | 140 | 150 | **6** |
 
 ### Por endpoint — média (ms)
 
-| Endpoint | Base JVM | Base Native | WebFlux R2DBC | WebFlux JPA | Go |
+| Endpoint | Base JVM | Base Native | WebFlux R2DBC | WebFlux JPA | Go v2 |
 |---|---|---|---|---|---|
-| GET /conhecimentos | 18 | 18 | **33** | 50 | 62 |
-| GET /pessoas/{id} | 18 | 18 | **32** | 50 | 107 |
-| PUT /pessoas/{id} | 29 | 29 | **75** | 67 | 219 |
-| GET /pessoas | 125 | 136 | **80** | 228 | 140 |
-| POST /pessoas | 32 | 32 | **75** | 70 | 170 |
-| DELETE /pessoas | 26 | 23 | **52** | 59 | 161 |
+| GET /conhecimentos | 18 | 18 | 33 | 50 | **2** |
+| GET /pessoas/{id} | 18 | 18 | 32 | 50 | **2** |
+| PUT /pessoas/{id} | 29 | 29 | 75 | 67 | **6** |
+| GET /pessoas | 125 | 136 | **80** | 228 | 6 |
+| POST /pessoas | 32 | 32 | 75 | 70 | **6** |
+| DELETE /pessoas | 26 | 23 | 52 | 59 | **4** |
 
 ---
 
@@ -128,22 +129,51 @@ A stack subiu do último lugar para **terceiro**, superando Go (140,4 RPS) e Web
 
 O resultado demonstra que **o problema original não era do R2DBC nem do GraalVM native, mas de design de acesso a dados**: N+1 com pool subdimensionado é fatal em qualquer stack reativa.
 
-### 4. Go: competitivo em leituras, penalizado nas escritas com associações
+### 4. Go: de último para primeiro em latência após refatoração
 
-Com 140,4 RPS e média de 161 ms, o Go fica abaixo de todas as stacks Java. O modelo de concorrência (goroutine por request) é eficiente, mas o GORM introduz sobrecarga significativa no relacionamento many-to-many. O contraste fica nítido em `PUT /pessoas/{id}`:
+#### Antes da refatoração (results-go.jtl)
 
-| Endpoint | Base Native | WebFlux R2DBC | WebFlux JPA | Go |
-|---|---|---|---|---|
-| GET /conhecimentos (avg) | 18 ms | 33 ms | 50 ms | 62 ms |
-| GET /pessoas/{id} (avg) | 18 ms | 32 ms | 50 ms | 107 ms |
-| PUT /pessoas/{id} (avg) | 29 ms | 75 ms | 67 ms | **219 ms** |
-| GET /pessoas (avg) | 136 ms | 80 ms | 228 ms | 140 ms |
+Com **140,4 RPS** e média de **161 ms**, o Go ficou em último lugar entre todas as stacks. O modelo de concorrência (goroutine por request, sem event loop) é eficiente em si, mas quatro problemas acumulados explicam os números ruins:
 
-O `PUT /pessoas/{id}` no Go executa `Association("Conhecimentos").Replace()` com `SELECT + DELETE + INSERT` separados por round-trip. O HikariCP e o Hibernate (com bytecode enhancement) consolidam a mesma operação de forma mais eficiente.
+1. **Pool de conexões subdimensionado**: o `database/sql` do Go inicia com `MaxIdleConns=2` por padrão. Sob carga, o GORM abre e fecha conexões constantemente por falta de idle slots, gerando handshakes TCP e autenticação PostgreSQL desnecessários.
 
-`GET /pessoas` é o único endpoint onde Go (140 ms) fica próximo do Java Base (136 ms), porque ambos executam um JOIN único — o custo passa a ser dominado pelo volume de resposta (~25 KB) e serialização JSON.
+2. **Logger SQL em modo `Info`**: com `GIN_MODE` diferente de `release`, o GORM logava cada query em stdout. Sob ~140 RPS de requests CRUD com joins e transações, o volume de I/O de log se tornava um gargalo real na goroutine do handler.
 
-Nota: o WebFlux + R2DBC após refatoração supera o Go em todos os endpoints de leitura (`GET /pessoas`: 80 ms vs 140 ms), porque o JOIN via `DatabaseClient` é totalmente não-bloqueante e o pool de 20 conexões reativas é mais eficiente que goroutines disputando um pool GORM subdimensionado.
+3. **`Preload` com N+1**: `FindAll` e `FindByID` usavam `db.Preload("Conhecimentos")`, que emite uma query `SELECT * FROM pessoas` seguida de uma `SELECT * FROM conhecimentos WHERE id IN (...)` — duas round-trips em vez de uma. Para 25 pessoas com múltiplos conhecimentos, o `FindAll` pagava 2 queries sempre.
+
+4. **`Association("Conhecimentos").Replace()`**: o GORM emite um `SELECT` implícito para calcular o diff antes de `DELETE + INSERT`. Essa leitura extra por update não era necessária — um `DELETE WHERE pessoa_id = ?` seguido de batch `INSERT` é equivalente e tem menor footprint.
+
+5. **Checks sequenciais e delete ineficiente**: em `Criar`, `ExistsByUsername` e `ExistsByEmail` eram sequenciais (2 round-trips); em `Deletar`, `FindByID` fazia um JOIN completo só para verificar existência.
+
+#### Após a refatoração (results-go-v2.jtl)
+
+Oito mudanças aplicadas a `database.go`, `pessoa_repository.go` e `pessoa_service.go`:
+
+1. **Pool configurado**: `SetMaxOpenConns(20)`, `SetMaxIdleConns(10)`, `SetConnMaxLifetime(5min)` — elimina conexão churn sob carga.
+2. **Logger condicional**: `logger.Info` só se `verbose=true` (passado como `cfg.GinMode != "release"`), `logger.Silent` em produção.
+3. **JOIN único em `FindAll` e `FindByID`**: `db.Raw(sqlJoin).Scan(&rows)` + função `aggregatePessoas()` que agrupa as linhas por ID — 1 query em vez de 2, análogo ao que foi feito no R2DBC.
+4. **`pessoaRow` com campos nullable** (`CID *uint`, `CNome *string`): trata corretamente o LEFT JOIN quando a pessoa não tem conhecimentos associados.
+5. **Update explícito**: `DELETE FROM pessoa_conhecimento WHERE pessoa_id = ?` + batch `INSERT` via `tx.Table(...).Create(vinculos)` — sem SELECT implícito.
+6. **`ExistsByID`**: `SELECT COUNT(*)` para verificar existência em `Deletar`, sem JOIN desnecessário.
+7. **Goroutines paralelas em `Criar`**: `ExistsByUsername` e `ExistsByEmail` em goroutines separadas — 2 round-trips em paralelo em vez de 2 sequenciais.
+8. **Goroutines paralelas em `Atualizar`**: `ExistsByEmailExcludingID` e `FindByIDs` (conhecimentos) em paralelo.
+
+#### Resultado
+
+| Métrica | Antes | Depois | Melhoria |
+|---|---|---|---|
+| RPS | 140,4 | **165,5** | **+18%** |
+| Avg | 161 ms | **4 ms** | **40×** |
+| P50 | 65 ms | 4 ms | **16×** |
+| P90 | 430 ms | 8 ms | **54×** |
+| P99 | 1114 ms | 15 ms | **74×** |
+| Max | 4143 ms | 130 ms | **32×** |
+
+O Go passou de último para **menor latência absoluta** entre todas as stacks: 4 ms de média, 8 ms de P90, 15 ms de P99. Em RPS, ficou em terceiro lugar (165,5), empatado tecnicamente com Java Base JVM (167,3) e Base Native (166,4) — diferença de menos de 1%.
+
+O `GET /pessoas` é o único endpoint onde o Go v2 (6 ms avg) não lidera com folga sobre WebFlux R2DBC (80 ms avg), porque ambos executam JOIN único, mas o custo dominante muda para serialização JSON do payload completo (~25 KB). Mesmo assim, o Go v2 é 13× mais rápido que o R2DBC neste endpoint.
+
+O contraste com `PUT /pessoas/{id}` é especialmente expressivo: de **219 ms** para **6 ms** — o gargalo era o `Association.Replace()` com SELECT implícito e o pool subdimensionado, não o modelo de concorrência do Go.
 
 ---
 
@@ -154,4 +184,4 @@ Nota: o WebFlux + R2DBC após refatoração supera o Go em todos os endpoints de
 | Native image melhora throughput? | Não para apps I/O-bound com banco real. O ganho é em startup e memória. |
 | WebFlux escala melhor que MVC? | Com R2DBC e JOINs corretos, sim — R2DBC nativo (162,6 RPS) supera MVC + JPA (153,7 RPS). Com JPA síncrono embrulhado em `subscribeOn`, não. |
 | R2DBC é drop-in replacement do JPA? | Não. Exige JOINs explícitos via `DatabaseClient` e pool adequado para evitar N+1 e starvation. Com o design correto, supera JPA neste cenário. |
-| Go é competitivo com Java/Spring? | Não neste cenário: ficou em último após a correção do R2DBC. Penalizado pelo GORM nas escritas com associações. Em leituras simples, fica próximo do Java Base. |
+| Go é competitivo com Java/Spring? | Após refatoração, sim. Go v2 (165,5 RPS, 4 ms avg) empata em throughput com Java Base e lidera em latência por ampla margem. A versão original ficou em último por problemas de pool e N+1, não por limitação do Go em si. |

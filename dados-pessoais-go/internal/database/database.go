@@ -2,6 +2,7 @@ package database
 
 import (
 	"log"
+	"time"
 
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -10,13 +11,28 @@ import (
 	"dados-pessoais-go/internal/domain"
 )
 
-func Connect(dsn string) (*gorm.DB, error) {
+// Connect abre a conexão, configura o pool e executa migrações.
+// verbose=false desativa o log de SQL (usar em produção / GIN_MODE=release).
+func Connect(dsn string, verbose bool) (*gorm.DB, error) {
+	logLevel := logger.Silent
+	if verbose {
+		logLevel = logger.Info
+	}
+
 	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{
-		Logger: logger.Default.LogMode(logger.Info),
+		Logger: logger.Default.LogMode(logLevel),
 	})
 	if err != nil {
 		return nil, err
 	}
+
+	sqlDB, err := db.DB()
+	if err != nil {
+		return nil, err
+	}
+	sqlDB.SetMaxOpenConns(20)
+	sqlDB.SetMaxIdleConns(10)
+	sqlDB.SetConnMaxLifetime(5 * time.Minute)
 
 	if err := db.AutoMigrate(&domain.Conhecimento{}, &domain.Pessoa{}); err != nil {
 		return nil, err
