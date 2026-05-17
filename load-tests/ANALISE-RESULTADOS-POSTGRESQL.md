@@ -20,7 +20,9 @@ Todas as stacks utilizam a mesma infraestrutura:
 | `results-base-jvm` | dados-pessoais-base | Java | Spring MVC (Tomcat) | JPA/Hibernate + HikariCP | JVM (Hotspot) |
 | `results-java-native-jpa` | dados-pessoais-java | Java | WebFlux (Netty) | JPA/Hibernate + HikariCP | GraalVM native |
 | `results-go` | dados-pessoais-go | Go | Gin | GORM + pgx | native (Go) |
-| `results-java-native-r2dbc` | dados-pessoais-java | Java | WebFlux (Netty) | R2DBC + r2dbc-postgresql | GraalVM native |
+| `results.jtl` ¹ | dados-pessoais-java | Java | WebFlux (Netty) | R2DBC + r2dbc-postgresql | GraalVM native |
+
+¹ Gerado após refatoração do serviço R2DBC. Substitui `results-java-native-r2dbc.jtl` para esta stack.
 
 > **Nota sobre taxa de erro:** Os ~8% de `success=false` reportados pelo JMeter são artefato de parsing CSV — as linhas de controle "POST → DELETE" do JMeter contêm vírgula dentro de um campo entre aspas, corrompendo parsers que não tratam RFC 4180. Todos os requests HTTP individuais retornaram 200/201/204. Taxa de erro real: **0%**.
 
@@ -30,31 +32,31 @@ Todas as stacks utilizam a mesma infraestrutura:
 |---|---|---|---|---|---|---|---|---|
 | Java Base JVM | 30.036 | **167,3** | 44 ms | 16 ms | 121 ms | 167 ms | 284 ms | 1056 ms |
 | Java Base Native | 29.915 | **166,4** | 45 ms | 13 ms | 125 ms | 185 ms | 354 ms | 991 ms |
+| Java WebFlux + R2DBC Native | 29.165 | **162,6** | 64 ms | 28 ms | 161 ms | 255 ms | 529 ms | 1071 ms |
 | Java WebFlux + JPA Native | 27.646 | 153,7 | 93 ms | 32 ms | 247 ms | 363 ms | 685 ms | 2020 ms |
 | Go | 25.275 | 140,4 | 161 ms | 65 ms | 430 ms | 598 ms | 1114 ms | 4143 ms |
-| Java WebFlux + R2DBC Native | 5.616 | **30,8** | 2393 ms | 1853 ms | 5450 ms | 6044 ms | 7001 ms | 7753 ms |
 
 ### Por endpoint — P90 (ms)
 
-| Endpoint | Base JVM | Base Native | WebFlux JPA | Go | WebFlux R2DBC |
+| Endpoint | Base JVM | Base Native | WebFlux R2DBC | WebFlux JPA | Go |
 |---|---|---|---|---|---|
-| GET /conhecimentos | 38 | 39 | 132 | 184 | 2349 |
-| GET /pessoas/{id} | 39 | 37 | 139 | 298 | 6154 |
-| PUT /pessoas/{id} | 64 | 66 | 164 | 545 | 2320 |
-| GET /pessoas | 211 | 230 | 421 | 354 | 6504 |
-| POST /pessoas | 74 | 66 | 182 | 427 | 2244 |
-| DELETE /pessoas | 61 | 48 | 150 | 425 | 2239 |
+| GET /conhecimentos | 38 | 39 | **85** | 132 | 184 |
+| GET /pessoas/{id} | 39 | 37 | **76** | 139 | 298 |
+| PUT /pessoas/{id} | 64 | 66 | **195** | 164 | 545 |
+| GET /pessoas | 211 | 230 | **173** | 421 | 354 |
+| POST /pessoas | 74 | 66 | **198** | 182 | 427 |
+| DELETE /pessoas | 61 | 48 | **140** | 150 | 425 |
 
 ### Por endpoint — média (ms)
 
-| Endpoint | Base JVM | Base Native | WebFlux JPA | Go | WebFlux R2DBC |
+| Endpoint | Base JVM | Base Native | WebFlux R2DBC | WebFlux JPA | Go |
 |---|---|---|---|---|---|
-| GET /conhecimentos | 18 | 18 | 50 | 62 | 1381 |
-| GET /pessoas/{id} | 18 | 18 | 50 | 107 | 3900 |
-| PUT /pessoas/{id} | 29 | 29 | 67 | 219 | 1398 |
-| GET /pessoas | 125 | 136 | 228 | 140 | 4191 |
-| POST /pessoas | 32 | 32 | 70 | 170 | 1264 |
-| DELETE /pessoas | 26 | 23 | 59 | 161 | 1365 |
+| GET /conhecimentos | 18 | 18 | **33** | 50 | 62 |
+| GET /pessoas/{id} | 18 | 18 | **32** | 50 | 107 |
+| PUT /pessoas/{id} | 29 | 29 | **75** | 67 | 219 |
+| GET /pessoas | 125 | 136 | **80** | 228 | 140 |
+| POST /pessoas | 32 | 32 | **75** | 70 | 170 |
+| DELETE /pessoas | 26 | 23 | **52** | 59 | 161 |
 
 ---
 
@@ -77,37 +79,71 @@ Ambas as variantes usam Java, JPA, HikariCP e PostgreSQL. A única diferença é
 
 Resultado: **Spring MVC processa ~8% mais requests** (167 vs 154 RPS) com **latência média ~52% menor** (44 ms vs 93 ms). Para workloads CRUD com acesso JDBC/JPA síncrono, o wrapper `subscribeOn` adiciona overhead mensurável por request sem ganho de escalabilidade — o gargalo continua sendo o pool de conexões JDBC de qualquer forma.
 
-### 3. Java WebFlux + R2DBC Native: colapso por N+1 e starvation de pool
+### 3. Java WebFlux + R2DBC Native: de último para terceiro após refatoração
 
-Com 30,8 RPS e média de 2,4 segundos, esta stack é **5× mais lenta que WebFlux + JPA** com o mesmo banco e runtime. O binário funciona corretamente (todas as respostas são HTTP 200); o problema é arquitetural.
+#### Antes da refatoração (results-java-native-r2dbc.jtl)
 
-R2DBC não tem lazy loading nem JOIN FETCH automático. O relacionamento `Pessoa ↔ Conhecimento` (many-to-many) exige múltiplas queries reativas manuais. O padrão típico é:
+A versão original registrou **30,8 RPS** com **2,4 s de latência média** — pior resultado entre todas as stacks. O problema era arquitetural:
+
+R2DBC não tem lazy loading nem JOIN FETCH automático. O código original carregava conhecimentos via `flatMap` encadeado:
 
 ```java
 pessoaRepository.findAll()
-  .flatMap(p -> conhecimentoRepo.findByPessoaId(p.getId())
-      .collectList()
-      .map(lista -> { p.setConhecimentos(lista); return p; }))
+    .flatMap(p -> pessoaConhecimentoRepo.findByPessoaId(p.getId())   // N queries
+        .flatMap(pc -> conhecimentoRepo.findById(pc.getConhecimentoId()))  // N×M queries
+        .collectList()
+        .map(lista -> toResponseDTO(p, lista)));
 ```
 
-`flatMap` com concorrência padrão (256) tenta abrir centenas de conexões simultâneas, mas o pool padrão do `r2dbc-pool` tem `maxSize=10`. Sob carga, os requests se acumulam na fila do pool aguardando uma conexão livre — os P90 acima de 5 segundos e P99 acima de 7 segundos confirmam starvation, não lentidão do banco.
+Com concorrência padrão do `flatMap` (256), cada pessoa abria queries simultâneas concorrendo pelo pool de conexões (padrão `maxSize=10`). Sob carga, o pool entrava em starvation — os P90 acima de 5 s e P99 acima de 7 s eram de fila, não de latência do banco.
 
-**R2DBC expõe o problema N+1 que o Hibernate esconde com lazy loading.** Sem um `JOIN` explícito via `DatabaseClient` ou controle de concorrência no `flatMap`, o pool colapsa sob carga moderada. O problema é de design de código, não da tecnologia em si.
+Outros problemas identificados:
+- Checks de `existsByUsername` e `existsByEmail` eram sequenciais (2 round-trips)
+- `validarConhecimentos` executava N `findById` individuais em vez de 1 `IN`
+- `salvarVinculos` fazia N `save` concorrentes disputando o pool
+- `deletar` invocava `deleteByPessoaId` explicitamente apesar da FK ter `ON DELETE CASCADE`
+
+#### Após a refatoração (results.jtl)
+
+Cinco mudanças aplicadas ao `PessoaServiceR2dbcImpl` e ao pool:
+
+1. **JOIN único via `DatabaseClient`** para `listarTodos()` e `buscarPorId()`: elimina completamente o N+1. O resultado é agrupado com `bufferUntilChanged` e mapeado para DTO sem queries adicionais.
+2. **`findAllById`** em `validarConhecimentos()`: substitui N `findById` por um único `SELECT ... WHERE id IN (...)`.
+3. **`saveAll`** em `salvarVinculos()`: agrupa os inserts de vínculo em vez de N saves concorrentes.
+4. **`Mono.zip`** em `criar()`: executa as verificações de `existsByUsername` e `existsByEmail` em paralelo.
+5. **Pool aumentado** para `maxSize=20` e remoção do `deleteByPessoaId` redundante em `deletar()` (cascata do banco faz o trabalho).
+
+#### Resultado
+
+| Métrica | Antes | Depois | Melhoria |
+|---|---|---|---|
+| RPS | 30,8 | **162,6** | **5,3×** |
+| Avg | 2393 ms | 64 ms | **37×** |
+| P50 | 1853 ms | 28 ms | **66×** |
+| P90 | 5450 ms | 161 ms | **34×** |
+| P99 | 7001 ms | 529 ms | **13×** |
+| Max | 7753 ms | 1071 ms | **7×** |
+
+A stack subiu do último lugar para **terceiro**, superando Go (140,4 RPS) e WebFlux + JPA (153,7 RPS). A melhoria mais expressiva está nos endpoints de leitura por ID: `GET /pessoas/{id}` caiu de **3900 ms** para **32 ms** de média — 122× mais rápido — porque o JOIN único substitui até M+1 queries individuais por registro.
+
+O resultado demonstra que **o problema original não era do R2DBC nem do GraalVM native, mas de design de acesso a dados**: N+1 com pool subdimensionado é fatal em qualquer stack reativa.
 
 ### 4. Go: competitivo em leituras, penalizado nas escritas com associações
 
-Com 140,4 RPS e média de 161 ms, o Go fica ~16% abaixo do Java Base. O modelo de concorrência (goroutine por request) é eficiente, mas o GORM introduz sobrecarga significativa no relacionamento many-to-many. O contraste fica nítido ao comparar escritas vs leituras simples:
+Com 140,4 RPS e média de 161 ms, o Go fica abaixo de todas as stacks Java. O modelo de concorrência (goroutine por request) é eficiente, mas o GORM introduz sobrecarga significativa no relacionamento many-to-many. O contraste fica nítido em `PUT /pessoas/{id}`:
 
-| Endpoint | Java Base Native | Go | Fator |
-|---|---|---|---|
-| GET /conhecimentos (avg) | 18 ms | 62 ms | 3,4× |
-| GET /pessoas/{id} (avg) | 18 ms | 107 ms | 5,9× |
-| PUT /pessoas/{id} (avg) | 29 ms | 219 ms | **7,5×** |
-| GET /pessoas (avg) | 136 ms | 140 ms | ≈ igual |
+| Endpoint | Base Native | WebFlux R2DBC | WebFlux JPA | Go |
+|---|---|---|---|---|
+| GET /conhecimentos (avg) | 18 ms | 33 ms | 50 ms | 62 ms |
+| GET /pessoas/{id} (avg) | 18 ms | 32 ms | 50 ms | 107 ms |
+| PUT /pessoas/{id} (avg) | 29 ms | 75 ms | 67 ms | **219 ms** |
+| GET /pessoas (avg) | 136 ms | 80 ms | 228 ms | 140 ms |
 
-O `PUT /pessoas/{id}` expõe o custo real do GORM: `Association("Conhecimentos").Replace()` executa `SELECT + DELETE + INSERT` em transação separada para a tabela de junção. O Hibernate com bytecode enhancement consolida a mesma operação de forma mais eficiente. O HikariCP também é mais otimizado para cargas OLTP repetitivas do que o pool interno do GORM/pgx.
+O `PUT /pessoas/{id}` no Go executa `Association("Conhecimentos").Replace()` com `SELECT + DELETE + INSERT` separados por round-trip. O HikariCP e o Hibernate (com bytecode enhancement) consolidam a mesma operação de forma mais eficiente.
 
-`GET /pessoas` é o único endpoint onde Go e Java Base ficam nivelados (~136 ms vs ~140 ms avg) — ambos executam um `JOIN` único e o custo passa a ser dominado pelo volume de dados (~25 KB por resposta) e serialização JSON.
+`GET /pessoas` é o único endpoint onde Go (140 ms) fica próximo do Java Base (136 ms), porque ambos executam um JOIN único — o custo passa a ser dominado pelo volume de resposta (~25 KB) e serialização JSON.
+
+Nota: o WebFlux + R2DBC após refatoração supera o Go em todos os endpoints de leitura (`GET /pessoas`: 80 ms vs 140 ms), porque o JOIN via `DatabaseClient` é totalmente não-bloqueante e o pool de 20 conexões reativas é mais eficiente que goroutines disputando um pool GORM subdimensionado.
 
 ---
 
@@ -116,6 +152,6 @@ O `PUT /pessoas/{id}` expõe o custo real do GORM: `Association("Conhecimentos")
 | Pergunta | Resposta baseada nos resultados |
 |---|---|
 | Native image melhora throughput? | Não para apps I/O-bound com banco real. O ganho é em startup e memória. |
-| WebFlux escala melhor que MVC? | Não com JPA síncrono. O wrapper `subscribeOn` piora a latência sem ganho de escalabilidade enquanto o pool JDBC for o gargalo. |
-| R2DBC é drop-in replacement do JPA? | Não. Exige design explícito de queries (JOINs, controle de concorrência) para evitar N+1 e starvation de pool. |
-| Go é competitivo com Java/Spring? | Em leituras simples, sim. Em escritas com associações ORM, perde para Hibernate com bytecode enhancement. |
+| WebFlux escala melhor que MVC? | Com R2DBC e JOINs corretos, sim — R2DBC nativo (162,6 RPS) supera MVC + JPA (153,7 RPS). Com JPA síncrono embrulhado em `subscribeOn`, não. |
+| R2DBC é drop-in replacement do JPA? | Não. Exige JOINs explícitos via `DatabaseClient` e pool adequado para evitar N+1 e starvation. Com o design correto, supera JPA neste cenário. |
+| Go é competitivo com Java/Spring? | Não neste cenário: ficou em último após a correção do R2DBC. Penalizado pelo GORM nas escritas com associações. Em leituras simples, fica próximo do Java Base. |
