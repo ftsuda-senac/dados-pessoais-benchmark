@@ -1,5 +1,5 @@
-MERGE INTO conhecimento (nome) KEY (nome) VALUES ('Java');
-MERGE INTO conhecimento (nome) KEY (nome) VALUES ('Kotlin');
-MERGE INTO conhecimento (nome) KEY (nome) VALUES ('Python');
-MERGE INTO conhecimento (nome) KEY (nome) VALUES ('JavaScript');
-MERGE INTO conhecimento (nome) KEY (nome) VALUES ('TypeScript');
+INSERT INTO conhecimento (nome) VALUES ('Java')         ON CONFLICT (nome) DO NOTHING;
+INSERT INTO conhecimento (nome) VALUES ('Kotlin')       ON CONFLICT (nome) DO NOTHING;
+INSERT INTO conhecimento (nome) VALUES ('Python')       ON CONFLICT (nome) DO NOTHING;
+INSERT INTO conhecimento (nome) VALUES ('JavaScript')   ON CONFLICT (nome) DO NOTHING;
+INSERT INTO conhecimento (nome) VALUES ('TypeScript')   ON CONFLICT (nome) DO NOTHING;

@@ -1,7 +1,7 @@
 plugins {
 	kotlin("jvm") version "2.2.21"
 	kotlin("plugin.spring") version "2.2.21"
-	id("org.springframework.boot") version "4.0.5"
+	id("org.springframework.boot") version "4.0.6"
 	id("io.spring.dependency-management") version "1.1.7"
 	kotlin("plugin.jpa") version "2.2.21"
 	id("org.graalvm.buildtools.native") version "0.10.4"
@@ -9,6 +9,11 @@ plugins {
 
 group = "br.webmobi"
 version = "0.0.1-SNAPSHOT"
+
+// Banco de dados selecionável via propriedade de projeto.
+// Padrão (postgres): ./gradlew bootRun
+// H2 sem Docker:     ./gradlew bootRun -Pdb=h2
+val db = findProperty("db")?.toString() ?: "postgres"
 
 java {
 	toolchain {
@@ -21,7 +26,6 @@ repositories {
 }
 
 dependencies {
-	implementation("org.springframework.boot:spring-boot-h2console")
 	implementation("org.springframework.boot:spring-boot-starter-actuator")
 	implementation("org.springframework.boot:spring-boot-starter-data-jpa")
 	implementation("org.springframework.boot:spring-boot-starter-security")
@@ -34,9 +38,15 @@ dependencies {
 	implementation("tools.jackson.module:jackson-module-kotlin")
 	compileOnly("org.projectlombok:lombok")
 	developmentOnly("org.springframework.boot:spring-boot-devtools")
-	runtimeOnly("com.h2database:h2")
 	implementation("org.springframework.boot:spring-boot-starter-data-r2dbc")
-	runtimeOnly("io.r2dbc:r2dbc-h2")
+	if (db == "h2") {
+		implementation("org.springframework.boot:spring-boot-h2console")
+		runtimeOnly("com.h2database:h2")
+		runtimeOnly("io.r2dbc:r2dbc-h2")
+	} else {
+		runtimeOnly("org.postgresql:postgresql")
+		runtimeOnly("org.postgresql:r2dbc-postgresql")
+	}
 	// spring-webmvc não é usado em runtime, mas precisa estar no classpath durante a compilação
 	// nativa para que o GraalVM CE 25 não crashe com SIGSEGV ao tentar processar
 	// WebMvcSecurityConfiguration (Spring Security registra essa classe para reflection mesmo
@@ -98,4 +108,15 @@ allOpen {
 
 tasks.withType<Test> {
 	useJUnitPlatform()
+}
+
+// Repassa o perfil Spring à JVM fork do processAot para que o AOT inclua/exclua
+// beans corretamente (ex: r2dbc exclui JPA). Sem isso, -Dspring.profiles.active
+// definido no processo Gradle não é herdado pela JVM filho do AOT.
+// Uso: ./gradlew nativeCompile -Dspring.profiles.active=r2dbc
+tasks.withType<org.springframework.boot.gradle.tasks.aot.ProcessAot>().configureEach {
+	val activeProfiles = System.getProperty("spring.profiles.active")
+	if (!activeProfiles.isNullOrBlank()) {
+		systemProperty("spring.profiles.active", activeProfiles)
+	}
 }

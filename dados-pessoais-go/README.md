@@ -103,7 +103,7 @@ A aplicação ficará disponível em `http://localhost:8080`.
 
 Exemplo de `DATABASE_URL`:
 ```
-postgres://dadospessoais:dadospessoais@localhost:5432/dadospessoais?sslmode=disable
+postgres://dadospessoais:dadospessoais@localhost:5432/dadospessoaisdb?sslmode=disable
 ```
 
 ## Container Docker

@@ -16,12 +16,12 @@
 	<properties>
 		<java.version>25</java.version>
 		<springdoc.version>3.0.2</springdoc.version>
+		<!-- Perfil Spring ativo durante o AOT. Repassado à JVM fork do process-aot,
+		     que não herda propriedades do processo Maven pai automaticamente.
+		     Sobrescrever com: -Dspring.profiles.active=r2dbc -->
+		<spring.profiles.active></spring.profiles.active>
 	</properties>
 	<dependencies>
-		<dependency>
-			<groupId>org.springframework.boot</groupId>
-			<artifactId>spring-boot-h2console</artifactId>
-		</dependency>
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-actuator</artifactId>
@@ -57,16 +57,6 @@
 			<artifactId>spring-boot-devtools</artifactId>
 			<scope>runtime</scope>
 			<optional>true</optional>
-		</dependency>
-		<dependency>
-			<groupId>com.h2database</groupId>
-			<artifactId>h2</artifactId>
-			<scope>runtime</scope>
-		</dependency>
-		<dependency>
-			<groupId>io.r2dbc</groupId>
-			<artifactId>r2dbc-h2</artifactId>
-			<scope>runtime</scope>
 		</dependency>
 		<!--
 			GraalVM workaround: Spring Security registra WebMvcSecurityConfiguration para reflection hints
@@ -113,11 +103,64 @@
 		</dependency>
 	</dependencies>
 
+	<profiles>
+		<!-- Perfil padrão: PostgreSQL (requer Docker ou instância externa).
+		     Ativar com: ./mvnw ... (sem -P) ou ./mvnw ... -Ppostgres -->
+		<profile>
+			<id>postgres</id>
+			<activation>
+				<activeByDefault>true</activeByDefault>
+			</activation>
+			<dependencies>
+				<dependency>
+					<groupId>org.postgresql</groupId>
+					<artifactId>postgresql</artifactId>
+					<scope>runtime</scope>
+				</dependency>
+				<dependency>
+					<groupId>org.postgresql</groupId>
+					<artifactId>r2dbc-postgresql</artifactId>
+					<scope>runtime</scope>
+				</dependency>
+			</dependencies>
+		</profile>
+		<!-- Perfil H2: banco em memória, sem necessidade do Docker.
+		     Ativar com: ./mvnw ... -Ph2
+		     Perfil Spring JPA:   adicionar -Dspring-boot.run.arguments=spring.profiles.active=h2
+		     Perfil Spring R2DBC: adicionar -Dspring-boot.run.arguments=spring.profiles.active=r2dbc,h2 -->
+		<profile>
+			<id>h2</id>
+			<dependencies>
+				<dependency>
+					<groupId>org.springframework.boot</groupId>
+					<artifactId>spring-boot-h2console</artifactId>
+				</dependency>
+				<dependency>
+					<groupId>com.h2database</groupId>
+					<artifactId>h2</artifactId>
+					<scope>runtime</scope>
+				</dependency>
+				<dependency>
+					<groupId>io.r2dbc</groupId>
+					<artifactId>r2dbc-h2</artifactId>
+					<scope>runtime</scope>
+				</dependency>
+			</dependencies>
+		</profile>
+	</profiles>
+
 	<build>
 		<plugins>
 			<plugin>
 				<groupId>org.springframework.boot</groupId>
 				<artifactId>spring-boot-maven-plugin</artifactId>
+				<configuration>
+					<!-- Repassa o perfil à JVM fork do process-aot para que o AOT
+					     inclua/exclua beans corretamente (ex: r2dbc exclui JPA). -->
+					<profiles>
+						<profile>${spring.profiles.active}</profile>
+					</profiles>
+				</configuration>
 			</plugin>
 			<!--
 				Plugin GraalVM para compilação nativa via Maven.

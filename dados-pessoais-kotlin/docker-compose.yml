@@ -1,0 +1,103 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: dadospessoaisdb
+      POSTGRES_USER: dadospessoais
+      POSTGRES_PASSWORD: dadospessoais
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - dados-pessoais-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dadospessoais -d dadospessoaisdb"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # JVM + JPA — docker compose --profile jpa up -d
+  app:
+    profiles: [jpa]
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8080:8080"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/dadospessoaisdb
+      SPRING_DATASOURCE_USERNAME: dadospessoais
+      SPRING_DATASOURCE_PASSWORD: dadospessoais
+    networks:
+      - dados-pessoais-network
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # JVM + R2DBC — docker compose --profile r2dbc up -d
+  app-r2dbc:
+    profiles: [r2dbc]
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        PROFILES: r2dbc
+    ports:
+      - "8080:8080"
+    environment:
+      SPRING_PROFILES_ACTIVE: r2dbc
+      SPRING_R2DBC_URL: r2dbc:postgresql://postgres:5432/dadospessoaisdb
+      SPRING_R2DBC_USERNAME: dadospessoais
+      SPRING_R2DBC_PASSWORD: dadospessoais
+    networks:
+      - dados-pessoais-network
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # Native + JPA — docker compose --profile native up -d
+  app-native:
+    profiles: [native]
+    build:
+      context: .
+      dockerfile: Dockerfile.native
+    ports:
+      - "8080:8080"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/dadospessoaisdb
+      SPRING_DATASOURCE_USERNAME: dadospessoais
+      SPRING_DATASOURCE_PASSWORD: dadospessoais
+    networks:
+      - dados-pessoais-network
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # Native + R2DBC — docker compose --profile native-r2dbc up -d
+  app-native-r2dbc:
+    profiles: [native-r2dbc]
+    build:
+      context: .
+      dockerfile: Dockerfile.native
+      args:
+        PROFILES: r2dbc
+    ports:
+      - "8080:8080"
+    environment:
+      SPRING_PROFILES_ACTIVE: r2dbc
+      SPRING_R2DBC_URL: r2dbc:postgresql://postgres:5432/dadospessoaisdb
+      SPRING_R2DBC_USERNAME: dadospessoais
+      SPRING_R2DBC_PASSWORD: dadospessoais
+    networks:
+      - dados-pessoais-network
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
+
+networks:
+  dados-pessoais-network:
+    name: dados-pessoais-network

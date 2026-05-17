@@ -3,6 +3,9 @@
 FROM ghcr.io/graalvm/native-image-community:25-muslib AS builder
 WORKDIR /app
 
+# Perfis Spring a ativar no AOT (ex: r2dbc). Vazio = perfil padrão (JPA).
+ARG PROFILES
+
 COPY gradlew .
 COPY gradle/ gradle/
 RUN sed -i 's/\r$//' gradlew && chmod +x gradlew
@@ -13,7 +16,8 @@ RUN ./gradlew --no-daemon dependencies
 COPY src/ src/
 # --static --libc=musl produz binário sem dependências dinâmicas.
 RUN NATIVE_IMAGE_OPTIONS='--static --libc=musl' \
-    ./gradlew --no-daemon -x test nativeCompile
+    ./gradlew --no-daemon -x test nativeCompile \
+    ${PROFILES:+-Dspring.profiles.active=${PROFILES}}
 
 # ── Runtime stage ─────────────────────────────────────────────────────────────
 # distroless/static é projetado para binários estáticos: inclui /etc, /tmp e
