@@ -10,6 +10,7 @@ Repositório de comparação entre diferentes stacks para a mesma API CRUD de ge
 | [`dados-pessoais-java/`](dados-pessoais-java/) | Java 25 · Spring Boot 4 · WebFlux | JPA ou R2DBC · PostgreSQL (padrão) ou H2 | Reativa (Reactor) |
 | [`dados-pessoais-kotlin/`](dados-pessoais-kotlin/) | Kotlin · Spring Boot 4 · WebFlux | JPA ou R2DBC · PostgreSQL (padrão) ou H2 | Reativa (Reactor) |
 | [`dados-pessoais-go/`](dados-pessoais-go/) | Go 1.24 · Gin · GORM | PostgreSQL 17 | Goroutines (idiomático) |
+| [`dados-pessoais-quarkus/`](dados-pessoais-quarkus/) | Java 25 · Quarkus 3.22.3 · RESTEasy Reactive | Hibernate Reactive + Panache · PostgreSQL | Reativa (Mutiny / Vert.x) |
 
 ### O que cada módulo demonstra
 
@@ -23,6 +24,8 @@ Repositório de comparação entre diferentes stacks para a mesma API CRUD de ge
 Ambos compilam para **binário nativo GraalVM** (~10-20 min, requer GraalVM JDK 25) com imagem Docker distroless baseada em musl libc.
 
 **`dados-pessoais-go`** — implementação idiomática Go: goroutines por request, GORM com PostgreSQL, build Docker multi-stage com imagem distroless (~10 MB). Não há framework reativo — a concorrência é gerenciada nativamente pelo runtime Go.
+
+**`dados-pessoais-quarkus`** — Quarkus com Hibernate Reactive + Panache e driver Vert.x nativo para PostgreSQL. Totalmente não-bloqueante com Mutiny (`Uni<T>`). Em modo de desenvolvimento (`quarkus:dev`), o Dev Services sobe um container PostgreSQL automaticamente via Testcontainers — sem configuração manual. Compila para binário nativo GraalVM com Mandrel e imagem distroless.
 
 ## API
 
@@ -42,6 +45,7 @@ Erros retornam `application/problem+json` (RFC 7807) em todos os módulos.
 **Swagger UI**:
 - Spring (base/java/kotlin): `http://localhost:8080/swagger-ui.html`
 - Go: `http://localhost:8080/swagger/index.html`
+- Quarkus: `http://localhost:8080/q/swagger-ui`
 
 ## Domínio
 
@@ -178,6 +182,31 @@ docker compose --profile jpa up --build -d                          # JVM + JPA
 docker compose --profile r2dbc up --build -d                        # JVM + R2DBC
 docker compose --profile native up --build -d                       # Native + JPA
 docker compose --profile native-r2dbc up --build -d                 # Native + R2DBC
+```
+
+### Quarkus (Hibernate Reactive + Panache)
+
+```powershell
+cd dados-pessoais-quarkus
+
+# ── Modo dev (hot reload + PostgreSQL automático via Dev Services) ────────────
+# Requer Docker em execução. O Quarkus inicia um container PostgreSQL sozinho.
+./mvnw quarkus:dev             # http://localhost:8080  |  Swagger: /q/swagger-ui
+
+# ── PostgreSQL externo (subir só o banco) ─────────────────────────────────────
+docker compose up postgres -d
+
+# ── JVM (fast-jar) ────────────────────────────────────────────────────────────
+./mvnw package -DskipTests
+java -jar target/quarkus-app/quarkus-run.jar
+
+# ── Nativo local (~10-20 min, requer GraalVM/Mandrel JDK 25) ─────────────────
+./mvnw package -DskipTests -Dnative
+./target/dados-pessoais-0.0.1-SNAPSHOT-runner
+
+# ── Docker Compose (PostgreSQL + app) ─────────────────────────────────────────
+docker compose --profile jvm up --build -d      # JVM
+docker compose --profile native up --build -d   # Native (build dentro do container)
 ```
 
 ### Go

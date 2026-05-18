@@ -4,11 +4,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Repository Overview
 
-This is a showcase repository comparing different technology stacks for the same CRUD application ("Dados Pessoais" — personal data/skills). It contains **three independent modules**:
+This is a showcase repository comparing different technology stacks for the same CRUD application ("Dados Pessoais" — personal data/skills). It contains **four independent modules** plus a base reference:
 
+- **`dados-pessoais-base/`** — Java + Maven + Spring Boot 4.0.6 + Spring MVC + JPA (blocking) + GraalVM native
 - **`dados-pessoais-kotlin/`** — Kotlin + Gradle 9 + Spring Boot 4.0.5 + WebFlux + R2DBC/JPA + GraalVM native
 - **`dados-pessoais-java/`** — Java + Maven + Spring Boot 4.0.6 + WebFlux + R2DBC/JPA + GraalVM native
 - **`dados-pessoais-go/`** — Go 1.24 + Gin + GORM + PostgreSQL + Docker
+- **`dados-pessoais-quarkus/`** — Java 25 + Maven + Quarkus 3.22.3 + RESTEasy Reactive + Hibernate Reactive + Panache + PostgreSQL + GraalVM native
 
 Each module is self-contained with its own build files. There is no parent POM or root Gradle build.
 
@@ -76,6 +78,33 @@ java -jar build/libs/dados-pessoais-0.0.1-SNAPSHOT.jar
 java -jar target/dados-pessoais-0.0.1-SNAPSHOT.jar
 ```
 
+### Quarkus Module (`dados-pessoais-quarkus/`)
+
+```powershell
+# Dev mode (hot reload + Dev Services auto-starts PostgreSQL container)
+./mvnw quarkus:dev
+
+# Build JVM fast-jar
+./mvnw package -DskipTests
+
+# Run JVM fast-jar
+java -jar target/quarkus-app/quarkus-run.jar
+
+# Build GraalVM native binary (~10-20 min, requires GraalVM/Mandrel JDK 25)
+./mvnw package -DskipTests -Dnative
+
+# Run native binary
+./target/dados-pessoais-0.0.1-SNAPSHOT-runner
+
+# Docker: JVM — docker compose --profile jvm up -d
+# Docker: Native — docker compose --profile native up -d
+```
+
+Swagger UI: `http://localhost:8080/q/swagger-ui`
+
+Dev Services: running `quarkus:dev` without a configured datasource URL triggers
+automatic provisioning of a PostgreSQL container via Testcontainers (requires Docker).
+
 ## Testing
 
 ### Go Module
@@ -127,6 +156,26 @@ Camadas internas em `internal/`: `config` → `domain` → `dto` + `apperror` �
 **Swagger UI**: `http://localhost:8080/swagger/index.html` (gerado por swaggo/swag via anotações nos handlers)
 
 **Docker**: multi-stage build — `golang:1.24-alpine` (builder) + `distroless/static-debian12` (runtime, ~10 MB, sem shell).
+
+### Quarkus Module Architecture (`dados-pessoais-quarkus/`)
+
+Pacote raiz `br.webmobi.dadospessoais`: `entity` → `repository` → `service` → `resource` + `exception`.
+
+**Persistência**: Hibernate Reactive 2.x + Panache + reactive-pg-client (Vert.x). Totalmente não-bloqueante — todas as operações retornam `Uni<T>` (Mutiny). Sem R2DBC; usa o driver Vert.x nativo para PostgreSQL.
+
+**Transações**: `@WithTransaction` nos métodos de escrita (cria sessão + transação reativa). `@WithSession` nos métodos de leitura (sessão sem commit automático).
+
+**REST**: RESTEasy Reactive (JAX-RS). Recursos declarados com `@Path`, `@GET`, `@POST`, etc. Retornam `Uni<T>` — RESTEasy Reactive adapta ao loop de eventos Vert.x automaticamente.
+
+**Erros**: `@ServerExceptionMapper` por tipo de exceção (RESTEasy Reactive) em vez de `@RestControllerAdvice`. Respostas RFC 7807 via `Response.type("application/problem+json")`.
+
+**Validação**: `@Valid` nos parâmetros de request body. `ConstraintViolationException` capturada pelo mapper → 422. Quarkus Hibernate Validator integra automaticamente com RESTEasy Reactive.
+
+**Dev Services**: no modo `quarkus:dev`, o Quarkus inicia automaticamente um container PostgreSQL via Testcontainers quando nenhuma URL está configurada — sem necessidade de H2 ou Docker manual.
+
+**Native image**: Mandrel builder (`quay.io/quarkus/ubi-quarkus-mandrel-builder-image:jdk-25`) com `--static --libc=musl` → binário estático sem dependências dinâmicas. Runtime: `distroless/static-debian12` (igual aos outros módulos). Quarkus realiza análise AOT em tempo de build, eliminando a necessidade de `RuntimeHintsRegistrar` manual para a maioria dos casos.
+
+**Swagger UI**: `http://localhost:8080/q/swagger-ui` (SmallRye OpenAPI).
 
 ### Dual-Stack Persistence (Java/Kotlin)
 

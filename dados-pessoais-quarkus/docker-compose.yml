@@ -1,0 +1,63 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: dadospessoaisdb
+      POSTGRES_USER: dadospessoais
+      POSTGRES_PASSWORD: dadospessoais
+    command: postgres -c config_file=/etc/postgresql/postgresql.conf
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ../postgres/postgresql.conf:/etc/postgresql/postgresql.conf:ro
+    networks:
+      - dados-pessoais-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dadospessoais -d dadospessoaisdb"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # JVM — docker compose --profile jvm up -d
+  app:
+    profiles: [jvm]
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8080:8080"
+    environment:
+      QUARKUS_DATASOURCE_USERNAME: dadospessoais
+      QUARKUS_DATASOURCE_PASSWORD: dadospessoais
+      QUARKUS_DATASOURCE_REACTIVE_URL: postgresql://postgres:5432/dadospessoaisdb
+    networks:
+      - dados-pessoais-network
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # Native — docker compose --profile native up -d
+  app-native:
+    profiles: [native]
+    build:
+      context: .
+      dockerfile: Dockerfile.native
+    ports:
+      - "8080:8080"
+    environment:
+      QUARKUS_DATASOURCE_USERNAME: dadospessoais
+      QUARKUS_DATASOURCE_PASSWORD: dadospessoais
+      QUARKUS_DATASOURCE_REACTIVE_URL: postgresql://postgres:5432/dadospessoaisdb
+    networks:
+      - dados-pessoais-network
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
+
+networks:
+  dados-pessoais-network:
+    name: dados-pessoais-network

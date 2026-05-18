@@ -1,0 +1,27 @@
+# ── Build stage ──────────────────────────────────────────────────────────────
+# GraalVM Community with musl toolchain: includes Java 25, native-image, and
+# x86_64-linux-musl-gcc, enabling --static --libc=musl (set in application.properties).
+FROM ghcr.io/graalvm/native-image-community:25-muslib AS builder
+WORKDIR /app
+
+COPY mvnw .
+COPY .mvn/ .mvn/
+RUN sed -i 's/\r$//' mvnw && chmod +x mvnw
+
+COPY pom.xml ./
+RUN ./mvnw --no-transfer-progress dependency:go-offline
+
+COPY src/ src/
+# -Dnative activates the Maven native profile (quarkus.native.enabled=true).
+# --static --libc=musl is set in application.properties to avoid shell-escaping issues.
+RUN ./mvnw --no-transfer-progress -DskipTests -e package -Dnative
+
+# ── Runtime stage ─────────────────────────────────────────────────────────────
+# distroless/static: no shell, no libc — safe home for statically-linked binaries.
+FROM gcr.io/distroless/static-debian12 AS runtime
+
+COPY --from=builder /app/target/*-runner /app/dados-pessoais
+
+EXPOSE 8080
+
+ENTRYPOINT ["/app/dados-pessoais"]
