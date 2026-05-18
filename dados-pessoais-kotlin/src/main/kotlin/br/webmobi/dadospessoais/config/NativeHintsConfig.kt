@@ -65,7 +65,13 @@ class NativeHints : RuntimeHintsRegistrar {
         // getDeclaredConstructor(ModelsContext.class).newInstance() para cada anotação JPA/Hibernate
         scanByNameFilter(hints, cl, "org.hibernate.boot.models.annotations.internal") { true }
 
-        // Padrão 4: DialectOverride e suas anotações internas
+        // Padrão 4: type handlers do dialect PostgreSQL
+        // Hibernate registra tipos JDBC customizados (PostgreSQLInetJdbcType, etc.) que são
+        // carregados via Class.forName() durante a inicialização do dialect. Sem registro,
+        // GraalVM lança ClassLoadingException para esses tipos.
+        scanByNameFilter(hints, cl, "org.hibernate.dialect.type") { true }
+
+        // Padrão 5: DialectOverride e suas anotações internas
         // DialectOverridesAnnotationHelper.<clinit> chama DialectOverride.getDeclaredClasses()
         // para montar o mapa @SQLInsert → @DialectOverride.SQLInsert etc. Sem DECLARED_CLASSES
         // getDeclaredClasses() retorna array vazio em native image.
@@ -112,6 +118,35 @@ class NativeHints : RuntimeHintsRegistrar {
                     )
                 } catch (_: Exception) {}
             }
+        }
+
+        // Padrão 7: interfaces de repository R2DBC
+        // Spring Data inspeciona os métodos das interfaces (getParameters(), getName()) durante
+        // a criação do proxy em native image. GraalVM só inclui nomes de parâmetros no binário
+        // nativo para classes registradas no reflection config — sem registro, Parameter.getName()
+        // lança MissingReflectionRegistrationError mesmo com bytecode compilado com -java-parameters.
+        val repoScanner = newScannerWithInterfaces(cl)
+        repoScanner.addIncludeFilter { _, _ -> true }
+        repoScanner.findCandidateComponents("br.webmobi.dadospessoais.repository").forEach { bd ->
+            try {
+                registerClass(hints, bd.beanClassName!!, cl)
+            } catch (_: Exception) {}
+        }
+
+        // Padrão 8: reflexão sobre classes JDK de reflexão (java.lang.reflect.*)
+        // Spring Data Commons invoca Executable.getParameters() e Parameter.getName()
+        // via Method.invoke() (reflexão sobre reflexão) em vez de chamadas diretas.
+        // Em GraalVM native image, mesmo métodos de classes JDK precisam estar no
+        // reflection config — sem registro, Method.invoke() lança
+        // "Cannot reflectively invoke method" (para getParameters) ou
+        // NoSuchMethodException (para getName).
+        for (jdkClass in listOf(
+            java.lang.reflect.Executable::class.java,   // getParameters()
+            java.lang.reflect.Parameter::class.java     // getName(), getType(), getAnnotations()
+        )) {
+            try {
+                hints.reflection().registerType(jdkClass, MemberCategory.INVOKE_PUBLIC_METHODS)
+            } catch (_: Exception) {}
         }
     }
 

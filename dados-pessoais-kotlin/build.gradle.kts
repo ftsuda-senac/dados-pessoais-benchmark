@@ -70,12 +70,13 @@ dependencies {
 kotlin {
 	compilerOptions {
 		jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_24
-		freeCompilerArgs.addAll("-Xjsr305=strict", "-Xannotation-default-target=param-property")
+		freeCompilerArgs.addAll("-Xjsr305=strict", "-Xannotation-default-target=param-property", "-java-parameters")
 	}
 }
 
 tasks.withType<JavaCompile>().configureEach {
 	options.release = 24
+	options.compilerArgs.add("-parameters")
 }
 
 graalvmNative {

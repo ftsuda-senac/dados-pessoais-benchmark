@@ -87,7 +87,7 @@ class PessoaServiceR2dbcImpl(
     override fun listarTodos(): Flux<PessoaResponseDTO> =
         databaseClient.sql(SQL_LISTAR)
             .fetch().all()
-            .bufferUntilChanged { it["id"] }
+            .bufferUntilChanged { it["id"]!! }
             .map { rows -> rows.toResponseDTO() }
 
     override fun buscarPorId(id: Long): Mono<PessoaResponseDTO> =

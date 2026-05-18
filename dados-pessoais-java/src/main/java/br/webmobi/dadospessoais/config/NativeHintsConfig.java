@@ -110,7 +110,25 @@ public class NativeHintsConfig implements RuntimeHintsRegistrar {
             }
         } catch (Exception ignored) {}
 
-        // 4. DialectOverride declared classes
+        // 4. PostgreSQL dialect type handlers
+        //    Hibernate loads JDBC type classes (PostgreSQLInetJdbcType, etc.) via Class.forName()
+        //    during dialect initialization. Without registration, GraalVM throws ClassLoadingException.
+        try {
+            var dialectTypeScanner = new ClassPathScanningCandidateComponentProvider(false) {
+                @Override
+                protected boolean isCandidateComponent(AnnotatedBeanDefinition beanDefinition) {
+                    return true;
+                }
+            };
+            dialectTypeScanner.addIncludeFilter((metadataReader, factory) -> true);
+            for (var bd : dialectTypeScanner.findCandidateComponents("org.hibernate.dialect.type")) {
+                hints.reflection().registerTypeIfPresent(cl, bd.getBeanClassName(),
+                    MemberCategory.INVOKE_DECLARED_CONSTRUCTORS,
+                    MemberCategory.INVOKE_PUBLIC_METHODS);
+            }
+        } catch (Exception ignored) {}
+
+        // 5. DialectOverride declared classes
         hints.reflection().registerTypeIfPresent(cl,
             "org.hibernate.dialect.DialectOverride",
             MemberCategory.DECLARED_CLASSES);
@@ -153,7 +171,16 @@ public class NativeHintsConfig implements RuntimeHintsRegistrar {
                 MemberCategory.INVOKE_DECLARED_CONSTRUCTORS);
         }
 
-        // 6. DTOs/entities/models + array types — SpringDoc WebFluxSupportConverter
+        // 6. JDK reflection classes — Spring Data Commons invokes Executable.getParameters()
+        //    and Parameter.getName() via Method.invoke() rather than direct calls. In GraalVM
+        //    native images, even JDK class methods need to be registered; without registration,
+        //    Method.invoke() throws "Cannot reflectively invoke method" or NoSuchMethodException.
+        hints.reflection().registerType(java.lang.reflect.Executable.class,
+            MemberCategory.INVOKE_PUBLIC_METHODS);
+        hints.reflection().registerType(java.lang.reflect.Parameter.class,
+            MemberCategory.INVOKE_PUBLIC_METHODS);
+
+        // 7. DTOs/entities/models + array types — SpringDoc WebFluxSupportConverter
         //    converts Flux<T> to T[] for OpenAPI schema, requiring T[] to be reflectable
         var appClasses = List.of(
             "br.webmobi.dadospessoais.dto.PessoaResponseDTO",
